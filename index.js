@@ -66,14 +66,15 @@ function todayISO() {
   return new Date().toISOString().slice(0, 10); // YYYY-MM-DD
 }
 
-// 'YYYY-MM-DD' for the date `days` days before today
-function daysAgoISO(days) {
+// First 'YYYY-MM-DD' of a window covering the last `days` days, today included
+// (UTC, matching todayISO and the stored trained_at dates)
+function windowStartISO(days) {
   const d = new Date();
-  d.setDate(d.getDate() - days);
+  d.setUTCDate(d.getUTCDate() - (days - 1));
   return d.toISOString().slice(0, 10);
 }
 
-const DAY_NAMES =['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 // Converts a stored 'YYYY-MM-DD' date into 'DD.MM.YYYY DayName'
 function formatDisplayDate(isoDate) {
@@ -188,11 +189,15 @@ function buildSuggestion(rows) {
 bot.command('suggest', async (ctx) => {
   const userId = ctx.from.id;
 
+  // Cardio / Full Body rows are filtered in SQL so they don't use up the
+  // 10-entry cap or count toward the 7-entry minimum.
+  const groupFilter = SUGGESTABLE_GROUPS.map(() => '?').join(', ');
+
   const recentRows = await db.all(
     `SELECT muscle_group FROM trainings
-     WHERE user_id = ? AND trained_at >= ?
+     WHERE user_id = ? AND trained_at >= ? AND muscle_group IN (${groupFilter})
      ORDER BY trained_at DESC, id DESC LIMIT ?`,
-    [userId, daysAgoISO(RECENT_DAYS), RECENT_LIMIT]
+    [userId, windowStartISO(RECENT_DAYS), ...SUGGESTABLE_GROUPS, RECENT_LIMIT]
   );
 
   if (recentRows.length >= MIN_RECENT) {
@@ -204,8 +209,9 @@ bot.command('suggest', async (ctx) => {
   }
 
   const fallbackRows = await db.all(
-    `SELECT muscle_group FROM trainings WHERE user_id = ? AND trained_at >= ?`,
-    [userId, daysAgoISO(FALLBACK_DAYS)]
+    `SELECT muscle_group FROM trainings
+     WHERE user_id = ? AND trained_at >= ? AND muscle_group IN (${groupFilter})`,
+    [userId, windowStartISO(FALLBACK_DAYS), ...SUGGESTABLE_GROUPS]
   );
   const { neglected, breakdown } = buildSuggestion(fallbackRows);
   ctx.reply(
@@ -264,7 +270,7 @@ function csvEscape(value) {
 bot.command('export', async (ctx) => {
   const userId = ctx.from.id;
 
-  const cutoffISO = daysAgoISO(365);
+  const cutoffISO = windowStartISO(365);
 
   const rows = await db.all(
     `SELECT id, muscle_group, note, trained_at FROM trainings
