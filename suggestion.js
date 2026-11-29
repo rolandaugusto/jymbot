@@ -31,16 +31,7 @@ async function getSuggestion(db, userId, now, groups) {
 
   const minCount = Math.min(...groups.map((g) => counts[g]));
   const neglected = groups.filter((g) => counts[g] === minCount);
-  const breakdown = groups
-    .slice()
-    .sort((a, b) => counts[a] - counts[b])
-    .map((g) => `${g}: ${counts[g]}`)
-    .join('\n');
-
-  const context = useRecent
-    ? `Based on your last ${rows.length} logs (past 2 weeks):`
-    : `Not enough logs in the past 2 weeks, so using the past 4 weeks (${rows.length} logs):`;
-  return `💡 Suggested: ${neglected.join(', ')}\n\n${context}\n${breakdown}`;
+  return { mode: useRecent ? 'recent' : 'fallback', counts, neglected, logCount: rows.length };
 }
 
 module.exports = { getSuggestion, windowStartISO };

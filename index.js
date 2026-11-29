@@ -152,7 +152,17 @@ bot.command('stats', async (ctx) => {
 
 // /suggest -> use the last 10 entries in 2 weeks, or all entries in 4 weeks
 bot.command('suggest', async (ctx) => {
-  return ctx.reply(await getSuggestion(db, ctx.from.id, new Date(), SUGGESTABLE_GROUPS));
+  const { mode, counts, neglected, logCount } =
+    await getSuggestion(db, ctx.from.id, new Date(), SUGGESTABLE_GROUPS);
+  const breakdown = SUGGESTABLE_GROUPS
+    .slice()
+    .sort((a, b) => counts[a] - counts[b])
+    .map((g) => `${g}: ${counts[g]}`)
+    .join('\n');
+  const context = mode === 'recent'
+    ? `Based on your last ${logCount} logs (past 2 weeks):`
+    : `Not enough logs in the past 2 weeks, so using the past 4 weeks (${logCount} logs):`;
+  return ctx.reply(`💡 Suggested: ${neglected.join(', ')}\n\n${context}\n${breakdown}`);
 });
 
 // /delete -> remove most recent entry (undo mistakes)

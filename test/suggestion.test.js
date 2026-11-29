@@ -42,11 +42,12 @@ test('13 days ago is included in the 2-week window; 14 days ago is not', async (
     await add(db, 14, 'Legs');
 
     const result = await getSuggestion(db, 1, now, groups);
-    assert.match(result, /Based on your last 7 logs \(past 2 weeks\):/);
-    assert.match(result, /Chest: 6/);
-    assert.match(result, /Back: 1/);
-    assert.match(result, /Legs: 0/);
-    assert.match(result, /Suggested: Legs, Shoulders, Arms, Core/);
+    assert.deepEqual(result, {
+      mode: 'recent',
+      logCount: 7,
+      counts: { Chest: 6, Back: 1, Legs: 0, Shoulders: 0, Arms: 0, Core: 0 },
+      neglected: ['Legs', 'Shoulders', 'Arms', 'Core'],
+    });
   });
 });
 
@@ -59,13 +60,12 @@ test('six recent entries trigger fallback, including 27 but not 28 days ago', as
     await add(db, 0, 'Arms', 2);
 
     const result = await getSuggestion(db, 1, now, groups);
-    assert.match(result, /past 4 weeks \(8 logs\):/);
-    assert.match(result, /Chest: 6/);
-    assert.match(result, /Back: 1/);
-    assert.match(result, /Legs: 1/);
-    assert.match(result, /Shoulders: 0/);
-    assert.match(result, /Arms: 0/);
-    assert.match(result, /Suggested: Shoulders, Arms, Core/);
+    assert.deepEqual(result, {
+      mode: 'fallback',
+      logCount: 8,
+      counts: { Chest: 6, Back: 1, Legs: 1, Shoulders: 0, Arms: 0, Core: 0 },
+      neglected: ['Shoulders', 'Arms', 'Core'],
+    });
   });
 });
 
@@ -73,15 +73,18 @@ test('only the newest 10 eligible entries count, regardless of insertion order',
   await withDb(async (db) => {
     await add(db, 0, 'Cardio');
     await add(db, 1, 'Full Body');
-    for (let day = 2; day < 12; day++) await add(db, day, 'Chest');
+    for (let day = 2; day < 7; day++) await add(db, day, 'Chest');
     await add(db, 12, 'Back');
+    for (let day = 7; day < 12; day++) await add(db, day, 'Chest');
     await add(db, 13, 'Back');
 
     const result = await getSuggestion(db, 1, now, groups);
-    assert.match(result, /Based on your last 10 logs \(past 2 weeks\):/);
-    assert.match(result, /Chest: 10/);
-    assert.match(result, /Back: 0/);
-    assert.doesNotMatch(result, /Cardio|Full Body/);
+    assert.deepEqual(result, {
+      mode: 'recent',
+      logCount: 10,
+      counts: { Chest: 10, Back: 0, Legs: 0, Shoulders: 0, Arms: 0, Core: 0 },
+      neglected: ['Back', 'Legs', 'Shoulders', 'Arms', 'Core'],
+    });
   });
 });
 
@@ -93,10 +96,12 @@ test('Cardio and Full Body do not count toward the minimum or fallback', async (
     await add(db, 20, 'Back');
 
     const result = await getSuggestion(db, 1, now, groups);
-    assert.match(result, /past 4 weeks \(7 logs\):/);
-    assert.match(result, /Chest: 6/);
-    assert.match(result, /Back: 1/);
-    assert.doesNotMatch(result, /Cardio|Full Body/);
+    assert.deepEqual(result, {
+      mode: 'fallback',
+      logCount: 7,
+      counts: { Chest: 6, Back: 1, Legs: 0, Shoulders: 0, Arms: 0, Core: 0 },
+      neglected: ['Legs', 'Shoulders', 'Arms', 'Core'],
+    });
   });
 });
 
@@ -106,19 +111,23 @@ test('fallback counts all eligible entries, not just 10', async () => {
     for (let day = 14; day < 26; day++) await add(db, day, 'Back');
 
     const result = await getSuggestion(db, 1, now, groups);
-    assert.match(result, /past 4 weeks \(18 logs\):/);
-    assert.match(result, /Chest: 6/);
-    assert.match(result, /Back: 12/);
+    assert.deepEqual(result, {
+      mode: 'fallback',
+      logCount: 18,
+      counts: { Chest: 6, Back: 12, Legs: 0, Shoulders: 0, Arms: 0, Core: 0 },
+      neglected: ['Legs', 'Shoulders', 'Arms', 'Core'],
+    });
   });
 });
 
 test('no data suggests all groups with zero counts', async () => {
   await withDb(async (db) => {
     const result = await getSuggestion(db, 1, now, groups);
-    assert.equal(result,
-      '💡 Suggested: Chest, Back, Legs, Shoulders, Arms, Core\n\n' +
-      'Not enough logs in the past 2 weeks, so using the past 4 weeks (0 logs):\n' +
-      groups.map((group) => `${group}: 0`).join('\n')
-    );
+    assert.deepEqual(result, {
+      mode: 'fallback',
+      logCount: 0,
+      counts: { Chest: 0, Back: 0, Legs: 0, Shoulders: 0, Arms: 0, Core: 0 },
+      neglected: groups,
+    });
   });
 });
