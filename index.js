@@ -22,6 +22,13 @@ const MUSCLE_GROUPS = [
 // /suggest recommends.
 const SUGGESTABLE_GROUPS = MUSCLE_GROUPS.filter((g) => g !== 'Cardio' && g !== 'Full Body');
 
+// /suggest windows: the last RECENT_LIMIT entries from the past RECENT_DAYS
+// days, or (if fewer than MIN_RECENT exist there) everything in FALLBACK_DAYS.
+const RECENT_DAYS = 14;
+const RECENT_LIMIT = 10;
+const MIN_RECENT = 7;
+const FALLBACK_DAYS = 28;
+
 let db;
 
 async function initDb() {
@@ -59,7 +66,14 @@ function todayISO() {
   return new Date().toISOString().slice(0, 10); // YYYY-MM-DD
 }
 
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+// 'YYYY-MM-DD' for the date `days` days before today
+function daysAgoISO(days) {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+
+const DAY_NAMES =['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 // Converts a stored 'YYYY-MM-DD' date into 'DD.MM.YYYY DayName'
 function formatDisplayDate(isoDate) {
@@ -149,46 +163,12 @@ bot.command('stats', async (ctx) => {
   ctx.reply(`Training totals:\n\n${lines.join('\n')}`);
 });
 
-// /suggest -> recommend a muscle group based on the last 7 logs, falling
-// back to "whatever hasn't been trained yet" if there isn't enough history
-bot.command('suggest', async (ctx) => {
-  const userId = ctx.from.id;
-
-  const { count: totalCount } = await db.get(
-    `SELECT COUNT(*) as count FROM trainings WHERE user_id = ?`,
-    [userId]
-  );
-
-  if (totalCount < 7) {
-    const trainedRows = await db.all(
-      `SELECT DISTINCT muscle_group FROM trainings WHERE user_id = ?`,
-      [userId]
-    );
-    const trainedSet = new Set(trainedRows.map((r) => r.muscle_group));
-    const untrained = SUGGESTABLE_GROUPS.filter((g) => !trainedSet.has(g));
-
-    if (untrained.length === 0) {
-      return ctx.reply(
-        "Not enough history yet for a smart suggestion, but you've tried every muscle group at least once. Keep logging with /log!"
-      );
-    }
-
-    const [suggestion, ...rest] = untrained;
-    return ctx.reply(
-      `Not enough history yet for a smart suggestion.\n\n` +
-      `💡 Try: ${suggestion} (not logged yet)` +
-      (rest.length ? `\nAlso untrained: ${rest.join(', ')}` : '')
-    );
-  }
-
-  const recentRows = await db.all(
-    `SELECT muscle_group FROM trainings WHERE user_id = ? ORDER BY id DESC LIMIT 7`,
-    [userId]
-  );
-
+// Counts rows per suggestable group and returns the least-trained group(s)
+// plus a breakdown sorted from least to most trained.
+function buildSuggestion(rows) {
   const counts = {};
   SUGGESTABLE_GROUPS.forEach((g) => { counts[g] = 0; });
-  recentRows.forEach((r) => {
+  rows.forEach((r) => {
     if (counts[r.muscle_group] !== undefined) counts[r.muscle_group] += 1;
   });
 
@@ -200,9 +180,38 @@ bot.command('suggest', async (ctx) => {
     .map((g) => `${g}: ${counts[g]}`)
     .join('\n');
 
+  return { neglected, breakdown };
+}
+
+// /suggest -> recommend the least-trained group(s) from the last 10 entries
+// in the past 2 weeks; with fewer than 7 entries there, use the past 4 weeks
+bot.command('suggest', async (ctx) => {
+  const userId = ctx.from.id;
+
+  const recentRows = await db.all(
+    `SELECT muscle_group FROM trainings
+     WHERE user_id = ? AND trained_at >= ?
+     ORDER BY trained_at DESC, id DESC LIMIT ?`,
+    [userId, daysAgoISO(RECENT_DAYS), RECENT_LIMIT]
+  );
+
+  if (recentRows.length >= MIN_RECENT) {
+    const { neglected, breakdown } = buildSuggestion(recentRows);
+    return ctx.reply(
+      `💡 Suggested: ${neglected.join(', ')}\n\n` +
+      `Based on your last ${recentRows.length} logs (past 2 weeks):\n${breakdown}`
+    );
+  }
+
+  const fallbackRows = await db.all(
+    `SELECT muscle_group FROM trainings WHERE user_id = ? AND trained_at >= ?`,
+    [userId, daysAgoISO(FALLBACK_DAYS)]
+  );
+  const { neglected, breakdown } = buildSuggestion(fallbackRows);
   ctx.reply(
     `💡 Suggested: ${neglected.join(', ')}\n\n` +
-    `Based on your last ${recentRows.length} logs:\n${breakdown}`
+    `Not enough logs in the past 2 weeks, so using the past 4 weeks ` +
+    `(${fallbackRows.length} logs):\n${breakdown}`
   );
 });
 
@@ -255,9 +264,7 @@ function csvEscape(value) {
 bot.command('export', async (ctx) => {
   const userId = ctx.from.id;
 
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - 365);
-  const cutoffISO = cutoff.toISOString().slice(0, 10);
+  const cutoffISO = daysAgoISO(365);
 
   const rows = await db.all(
     `SELECT id, muscle_group, note, trained_at FROM trainings
