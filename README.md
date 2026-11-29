@@ -24,7 +24,7 @@ Logs your gym trainings (muscle group + date) to a local SQLite database.
 - `/log` — shows muscle group buttons, tap one to log it with today's date
 - `/history` — last 10 logged trainings, with each entry's id
 - `/stats` — total count per muscle group
-- `/suggest` — suggests what to train next based on your last 7 logs (or whatever you haven't trained yet, if you don't have 7 logs)
+- `/suggest` — suggests the least-trained muscle group(s) based on your last 10 entries from the past 2 weeks; if there are fewer than 7 entries in that window, it uses the counts over the past 4 weeks instead (groups with 0 come first)
 - `/delete` — deletes your most recent entry (undo)
 - `/export` — downloads your training history as a CSV file, capped at the last 365 days (about a year) to keep the file bounded in size
 
