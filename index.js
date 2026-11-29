@@ -3,6 +3,7 @@ const sqlite3 = require('sqlite3');
 const { open } = require('sqlite');
 const path = require('path');
 const fs = require('fs');
+const { getSuggestion, windowStartISO } = require('./suggestion');
 
 const BOT_TOKEN = process.env.BOT_TOKEN || 'YOUR_TOKEN_HERE';
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'gym.db');
@@ -21,13 +22,6 @@ const MUSCLE_GROUPS = [
 // specific neglected muscle group — both are loggable but never something
 // /suggest recommends.
 const SUGGESTABLE_GROUPS = MUSCLE_GROUPS.filter((g) => g !== 'Cardio' && g !== 'Full Body');
-
-// /suggest windows: the last RECENT_LIMIT entries from the past RECENT_DAYS
-// days, or (if fewer than MIN_RECENT exist there) everything in FALLBACK_DAYS.
-const RECENT_DAYS = 14;
-const RECENT_LIMIT = 10;
-const MIN_RECENT = 7;
-const FALLBACK_DAYS = 28;
 
 let db;
 
@@ -64,14 +58,6 @@ async function initDb() {
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-}
-
-// First 'YYYY-MM-DD' of a window covering the last `days` days, today included
-// (UTC, matching todayISO and the stored trained_at dates)
-function windowStartISO(days) {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() - (days - 1));
-  return d.toISOString().slice(0, 10);
 }
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -164,61 +150,19 @@ bot.command('stats', async (ctx) => {
   ctx.reply(`Training totals:\n\n${lines.join('\n')}`);
 });
 
-// Counts rows per suggestable group and returns the least-trained group(s)
-// plus a breakdown sorted from least to most trained.
-function buildSuggestion(rows) {
-  const counts = {};
-  SUGGESTABLE_GROUPS.forEach((g) => { counts[g] = 0; });
-  rows.forEach((r) => {
-    if (counts[r.muscle_group] !== undefined) counts[r.muscle_group] += 1;
-  });
-
-  const minCount = Math.min(...SUGGESTABLE_GROUPS.map((g) => counts[g]));
-  const neglected = SUGGESTABLE_GROUPS.filter((g) => counts[g] === minCount);
+// /suggest -> use the last 10 entries in 2 weeks, or all entries in 4 weeks
+bot.command('suggest', async (ctx) => {
+  const { mode, counts, neglected, logCount } =
+    await getSuggestion(db, ctx.from.id, new Date(), SUGGESTABLE_GROUPS);
   const breakdown = SUGGESTABLE_GROUPS
     .slice()
     .sort((a, b) => counts[a] - counts[b])
     .map((g) => `${g}: ${counts[g]}`)
     .join('\n');
-
-  return { neglected, breakdown };
-}
-
-// /suggest -> recommend the least-trained group(s) from the last 10 entries
-// in the past 2 weeks; with fewer than 7 entries there, use the past 4 weeks
-bot.command('suggest', async (ctx) => {
-  const userId = ctx.from.id;
-
-  // Cardio / Full Body rows are filtered in SQL so they don't use up the
-  // 10-entry cap or count toward the 7-entry minimum.
-  const groupFilter = SUGGESTABLE_GROUPS.map(() => '?').join(', ');
-
-  const recentRows = await db.all(
-    `SELECT muscle_group FROM trainings
-     WHERE user_id = ? AND trained_at >= ? AND muscle_group IN (${groupFilter})
-     ORDER BY trained_at DESC, id DESC LIMIT ?`,
-    [userId, windowStartISO(RECENT_DAYS), ...SUGGESTABLE_GROUPS, RECENT_LIMIT]
-  );
-
-  if (recentRows.length >= MIN_RECENT) {
-    const { neglected, breakdown } = buildSuggestion(recentRows);
-    return ctx.reply(
-      `💡 Suggested: ${neglected.join(', ')}\n\n` +
-      `Based on your last ${recentRows.length} logs (past 2 weeks):\n${breakdown}`
-    );
-  }
-
-  const fallbackRows = await db.all(
-    `SELECT muscle_group FROM trainings
-     WHERE user_id = ? AND trained_at >= ? AND muscle_group IN (${groupFilter})`,
-    [userId, windowStartISO(FALLBACK_DAYS), ...SUGGESTABLE_GROUPS]
-  );
-  const { neglected, breakdown } = buildSuggestion(fallbackRows);
-  ctx.reply(
-    `💡 Suggested: ${neglected.join(', ')}\n\n` +
-    `Not enough logs in the past 2 weeks, so using the past 4 weeks ` +
-    `(${fallbackRows.length} logs):\n${breakdown}`
-  );
+  const context = mode === 'recent'
+    ? `Based on your last ${logCount} logs (past 2 weeks):`
+    : `Not enough logs in the past 2 weeks, so using the past 4 weeks (${logCount} logs):`;
+  return ctx.reply(`💡 Suggested: ${neglected.join(', ')}\n\n${context}\n${breakdown}`);
 });
 
 // /delete -> remove most recent entry (undo mistakes)
@@ -270,7 +214,7 @@ function csvEscape(value) {
 bot.command('export', async (ctx) => {
   const userId = ctx.from.id;
 
-  const cutoffISO = windowStartISO(365);
+  const cutoffISO = windowStartISO(new Date(), 365);
 
   const rows = await db.all(
     `SELECT id, muscle_group, note, trained_at FROM trainings
