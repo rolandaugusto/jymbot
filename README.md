@@ -18,6 +18,8 @@ Logs your gym trainings (muscle group + date) to a local SQLite database.
 
    Or create a `.env` file and use `dotenv` if you prefer — not wired up by default to keep this minimal.
 
+Run the automated tests with `npm test`.
+
 ## Commands
 
 - `/start` — welcome message + command list
