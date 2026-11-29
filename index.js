@@ -3,7 +3,7 @@ const sqlite3 = require('sqlite3');
 const { open } = require('sqlite');
 const path = require('path');
 const fs = require('fs');
-const { getSuggestion } = require('./suggestion');
+const { getSuggestion, windowStartISO } = require('./suggestion');
 
 const BOT_TOKEN = process.env.BOT_TOKEN || 'YOUR_TOKEN_HERE';
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'gym.db');
@@ -204,9 +204,7 @@ function csvEscape(value) {
 bot.command('export', async (ctx) => {
   const userId = ctx.from.id;
 
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - 365);
-  const cutoffISO = cutoff.toISOString().slice(0, 10);
+  const cutoffISO = windowStartISO(new Date(), 365);
 
   const rows = await db.all(
     `SELECT id, muscle_group, note, trained_at FROM trainings

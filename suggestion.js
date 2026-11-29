@@ -1,3 +1,8 @@
+const RECENT_DAYS = 14;
+const RECENT_LIMIT = 10;
+const MIN_RECENT = 7;
+const FALLBACK_DAYS = 28;
+
 function windowStartISO(now, days) {
   const date = new Date(now);
   date.setUTCDate(date.getUTCDate() - (days - 1));
@@ -9,15 +14,15 @@ async function getSuggestion(db, userId, now, groups) {
   const recentRows = await db.all(
     `SELECT muscle_group FROM trainings
      WHERE user_id = ? AND trained_at >= ? AND muscle_group IN (${groupFilter})
-     ORDER BY trained_at DESC, id DESC LIMIT 10`,
-    [userId, windowStartISO(now, 14), ...groups]
+     ORDER BY trained_at DESC, id DESC LIMIT ?`,
+    [userId, windowStartISO(now, RECENT_DAYS), ...groups, RECENT_LIMIT]
   );
 
-  const useRecent = recentRows.length >= 7;
+  const useRecent = recentRows.length >= MIN_RECENT;
   const rows = useRecent ? recentRows : await db.all(
     `SELECT muscle_group FROM trainings
      WHERE user_id = ? AND trained_at >= ? AND muscle_group IN (${groupFilter})`,
-    [userId, windowStartISO(now, 28), ...groups]
+    [userId, windowStartISO(now, FALLBACK_DAYS), ...groups]
   );
 
   const counts = {};
@@ -38,4 +43,4 @@ async function getSuggestion(db, userId, now, groups) {
   return `💡 Suggested: ${neglected.join(', ')}\n\n${context}\n${breakdown}`;
 }
 
-module.exports = { getSuggestion };
+module.exports = { getSuggestion, windowStartISO };
