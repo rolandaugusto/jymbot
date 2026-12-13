@@ -68,7 +68,7 @@ const HELP_TEXT =
   "Commands:\n" +
   "/log - log today's training\n" +
   "/history - see your last 10 entries\n" +
-  "/stats - see totals per muscle group\n" +
+  "/stats - see your all-time split per muscle group\n" +
   "/suggest - suggest what to train next\n" +
   "/delete - delete your most recent entry\n" +
   "/help - show this list again";
@@ -126,12 +126,24 @@ bot.command('history', async (ctx) => {
   ctx.reply(`Last ${rows.length} trainings:\n\n${lines.join('\n')}`);
 });
 
-// /stats -> counts per muscle group
+const BAR_WIDTH = 10;
+
+function escapeHtml(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// Builds a text bar like '██████░░░░' for a 0–100 percentage
+function renderBar(percent) {
+  const filled = Math.round((percent / 100) * BAR_WIDTH);
+  return '█'.repeat(filled) + '░'.repeat(BAR_WIDTH - filled);
+}
+
+// /stats -> share of all-time trainings per muscle group, as bars
 bot.command('stats', async (ctx) => {
   const userId = ctx.from.id;
   const rows = await db.all(
     `SELECT muscle_group, COUNT(*) as count FROM trainings
-     WHERE user_id = ? GROUP BY muscle_group ORDER BY count DESC`,
+     WHERE user_id = ? GROUP BY muscle_group`,
     [userId]
   );
 
@@ -139,8 +151,26 @@ bot.command('stats', async (ctx) => {
     return ctx.reply('No data yet. Use /log to add your first training.');
   }
 
-  const lines = rows.map((r) => `${r.muscle_group}: ${r.count}`);
-  ctx.reply(`Training totals:\n\n${lines.join('\n')}`);
+  // Start from every known group so untrained ones show as 0%
+  const counts = {};
+  MUSCLE_GROUPS.forEach((g) => { counts[g] = 0; });
+  rows.forEach((r) => { counts[r.muscle_group] = r.count; });
+
+  const total = rows.reduce((sum, r) => sum + r.count, 0);
+  const groups = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  const labelWidth = Math.max(...groups.map((g) => g.length));
+
+  const lines = groups.map((g) => {
+    const percent = (counts[g] / total) * 100;
+    const pctText = `${Math.round(percent)}%`.padStart(4);
+    return `${g.padEnd(labelWidth)} ${renderBar(percent)} ${pctText}`;
+  });
+
+  ctx.reply(
+    `Training breakdown (all time, ${total} session${total === 1 ? '' : 's'}):\n\n` +
+    `<pre>${escapeHtml(lines.join('\n'))}</pre>`,
+    { parse_mode: 'HTML' }
+  );
 });
 
 // /suggest -> recommend a muscle group based on the last 7 logs, falling
