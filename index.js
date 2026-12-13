@@ -68,7 +68,7 @@ const HELP_TEXT =
   "Commands:\n" +
   "/log - log today's training\n" +
   "/history - see your last 10 entries\n" +
-  "/stats - see your all-time split per muscle group\n" +
+  "/stats - see your split per muscle group (last 365 days)\n" +
   "/suggest - suggest what to train next\n" +
   "/delete - delete your most recent entry\n" +
   "/help - show this list again";
@@ -127,6 +127,7 @@ bot.command('history', async (ctx) => {
 });
 
 const BAR_WIDTH = 10;
+const STATS_WINDOW_DAYS = 365; // today plus the previous 364 days
 
 function escapeHtml(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -138,17 +139,18 @@ function renderBar(percent) {
   return '█'.repeat(filled) + '░'.repeat(BAR_WIDTH - filled);
 }
 
-// /stats -> share of all-time trainings per muscle group, as bars
+// /stats -> share of trainings per muscle group over the last 365 days, as bars
 bot.command('stats', async (ctx) => {
   const userId = ctx.from.id;
   const rows = await db.all(
     `SELECT muscle_group, COUNT(*) as count FROM trainings
-     WHERE user_id = ? GROUP BY muscle_group`,
-    [userId]
+     WHERE user_id = ? AND trained_at >= date('now', ?)
+     GROUP BY muscle_group`,
+    [userId, `-${STATS_WINDOW_DAYS - 1} days`]
   );
 
   if (rows.length === 0) {
-    return ctx.reply('No data yet. Use /log to add your first training.');
+    return ctx.reply(`No trainings in the last ${STATS_WINDOW_DAYS} days. Use /log to add one.`);
   }
 
   // Start from every known group so untrained ones show as 0%
@@ -167,7 +169,7 @@ bot.command('stats', async (ctx) => {
   });
 
   ctx.reply(
-    `Training breakdown (all time, ${total} session${total === 1 ? '' : 's'}):\n\n` +
+    `Training breakdown (last ${STATS_WINDOW_DAYS} days, ${total} session${total === 1 ? '' : 's'}):\n\n` +
     `<pre>${escapeHtml(lines.join('\n'))}</pre>`,
     { parse_mode: 'HTML' }
   );
