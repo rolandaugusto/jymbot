@@ -24,7 +24,7 @@ Logs your gym trainings (muscle group + date) to a local SQLite database.
 - `/log` — shows muscle group buttons, tap one to log it with today's date
 - `/history` — last 10 logged trainings, with each entry's id
 - `/stats` — total count per muscle group
-- `/suggest` — suggests the least-trained muscle group(s) based on your last 10 entries from the past 2 weeks; if there are fewer than 7 entries in that window, it uses the counts over the past 4 weeks instead (groups with 0 come first)
+- `/suggest` — ranks muscle groups by how long ago you trained them, longest ago (or never) first. Session counts cover the last 30 days if you had no break longer than 3 days, otherwise your last 14 logs. Cardio and Full Body are never suggested, but count as training days when looking for breaks
 - `/delete` — deletes your most recent entry (undo)
 - `/export` — downloads your training history as a CSV file, capped at the last 365 days (about a year) to keep the file bounded in size
 
@@ -36,6 +36,10 @@ Table: `trainings (id, user_id, muscle_group, note, trained_at)`.
 `user_id` means multiple people can use the same bot and each gets their own log.
 
 Only one entry per user per day: logging again on a day that already has an entry overwrites it (unique index on `user_id, trained_at`).
+
+## Tests
+
+`npm test` runs the unit tests for the suggestion logic (`suggest.js`).
 
 ## Customizing muscle groups
 
